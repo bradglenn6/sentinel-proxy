@@ -1,5 +1,4 @@
-﻿use std::sync::{Arc, Barrier};
-use std::thread;
+﻿use std::sync::Arc;
 use std::time::Instant;
 use sentinel_core::{SentinelAction, SentinelPolicy, StatelessEngine};
 
@@ -81,7 +80,7 @@ fn main() {
 
     // Warmup pass
     for i in 0..5_000 {
-        let (category, payload, _) = test_suite[i % test_suite.len()];
+        let (_category, payload, _) = test_suite[i % test_suite.len()];
         let _ = engine.inspect(payload, SentinelPolicy::Redact);
     }
 

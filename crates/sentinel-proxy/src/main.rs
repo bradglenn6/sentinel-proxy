@@ -1,26 +1,37 @@
+mod telemetry_ws;
+
+use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
 use axum::{
     body::Body,
-    extract::State,
+    extract::{Query, State},
     http::{header, HeaderMap, Method, StatusCode},
     response::{Html, IntoResponse, Response},
     routing::{get, post},
     Json, Router,
 };
+use bytes::Bytes;
 use futures_util::stream::StreamExt;
 use reqwest::Client;
 use serde::Deserialize;
 use serde_json::{json, Value};
+use tokio::sync::broadcast;
 use tower_http::cors::{Any, CorsLayer};
 use tower_http::services::{ServeDir, ServeFile};
 use tracing::{error, info, warn};
 
+use sentinel_core::telemetry::{TelemetryRing, ThreatEvent};
 use sentinel_core::{SentinelAction, SentinelPolicy, StatelessEngine};
+use telemetry_ws::{spawn_telemetry_aggregator, ws_telemetry_handler, WsAuthQuery};
 use xero_core::{
     create_audit_log, evaluate_node_telemetry, generate_checkpoint_hash, generate_heartbeat_nonce,
     AgentNode, AuditLogEntry, NodeStatus, NodeTelemetry, RecoveryProtocol,
     RecoverySession, RecoveryStage, TaskSpec,
 };
+
+const MAX_AUDIT_LOGS: usize = 1_024;
 
 const DASHBOARD_HTML: &str = r#"<!DOCTYPE html>
 <html lang="en">
@@ -44,14 +55,65 @@ const DASHBOARD_HTML: &str = r#"<!DOCTYPE html>
 </body>
 </html>"#;
 
-struct AppState {
+pub(crate) struct AppState {
     engine: StatelessEngine,
     client: Client,
     upstream_url: String,
     default_policy: SentinelPolicy,
+    admin_token: Option<String>,
     nodes: Mutex<Vec<AgentNode>>,
-    audit_logs: Mutex<Vec<AuditLogEntry>>,
+    audit_logs: Mutex<VecDeque<AuditLogEntry>>,
     protocol: RecoveryProtocol,
+    telemetry_ring: Arc<TelemetryRing>,
+    pub(crate) telemetry_tx: broadcast::Sender<Bytes>,
+}
+
+impl AppState {
+    fn push_audit_log(&self, entry: AuditLogEntry) {
+        let mut logs = self.audit_logs.lock().unwrap();
+        if logs.len() >= MAX_AUDIT_LOGS {
+            logs.pop_front();
+        }
+        logs.push_back(entry);
+    }
+}
+
+/// Constant-time token comparison to prevent timing side-channels.
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+pub(crate) fn is_admin_authorized(
+    state: &AppState,
+    headers: &HeaderMap,
+    query_token: Option<&str>,
+) -> bool {
+    let Some(expected) = state.admin_token.as_deref() else {
+        return true; // Open when SENTINEL_ADMIN_TOKEN is unset (local dev)
+    };
+
+    if let Some(auth_val) = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()) {
+        if let Some(bearer) = auth_val.strip_prefix("Bearer ") {
+            if constant_time_eq(bearer.trim().as_bytes(), expected.as_bytes()) {
+                return true;
+            }
+        }
+    }
+
+    if let Some(tok) = query_token {
+        if constant_time_eq(tok.trim().as_bytes(), expected.as_bytes()) {
+            return true;
+        }
+    }
+
+    false
 }
 
 #[tokio::main]
@@ -68,6 +130,17 @@ async fn main() {
         Ok("AUDIT") => SentinelPolicy::Audit,
         _ => SentinelPolicy::Strict,
     };
+
+    let admin_token = std::env::var("SENTINEL_ADMIN_TOKEN")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+
+    if admin_token.is_some() {
+        info!("🔐 SENTINEL_ADMIN_TOKEN enabled for /api/siem/ws and /api/siem/logs");
+    } else {
+        warn!("⚠️ SENTINEL_ADMIN_TOKEN not set; SIEM endpoints running in unauthenticated dev mode");
+    }
 
     // Baseline initial mesh nodes
     let initial_nodes = vec![
@@ -115,13 +188,17 @@ async fn main() {
         },
     ];
 
-   let protocol = RecoveryProtocol {
+    let protocol = RecoveryProtocol {
         name: "Standard-Zero-Trust-Recovery".to_string(),
         drift_threshold: 0.65,
         max_recovery_attempts: 3,
         auto_isolate: true,
         notify_admin: true,
     };
+
+    // Initialize lock-free telemetry ring buffer (65,536 slots = ~2 MB) & 50ms WS broadcaster
+    let telemetry_ring = TelemetryRing::new(65_536);
+    let telemetry_tx = spawn_telemetry_aggregator(Arc::clone(&telemetry_ring), 50, 4_096);
 
     let state = Arc::new(AppState {
         engine: StatelessEngine::load_or_default(
@@ -130,9 +207,12 @@ async fn main() {
         client: Client::builder().build().expect("Failed to build HTTP client"),
         upstream_url,
         default_policy,
+        admin_token,
         nodes: Mutex::new(initial_nodes),
-        audit_logs: Mutex::new(Vec::new()),
+        audit_logs: Mutex::new(VecDeque::with_capacity(MAX_AUDIT_LOGS)),
         protocol,
+        telemetry_ring,
+        telemetry_tx,
     });
 
     let cors = CorsLayer::new()
@@ -151,7 +231,8 @@ async fn main() {
         .route("/api/mesh", get(get_mesh_topology))
         .route("/api/telemetry/evaluate", post(evaluate_telemetry))
         .route("/api/recovery/trigger", post(trigger_recovery))
-        .route("/api/siem/logs", get(get_siem_logs));
+        .route("/api/siem/logs", get(get_siem_logs))
+        .route("/api/siem/ws", get(ws_telemetry_handler));
 
     let app = if has_ui {
         info!("🌐 Serving interactive React Control Plane from ui_dist");
@@ -185,6 +266,34 @@ async fn healthz_check() -> Json<Value> {
         "engine": "sentinel-xero-dual-mesh",
         "version": "0.3.0"
     }))
+}
+
+#[inline(always)]
+fn record_telemetry(
+    ring: &TelemetryRing,
+    start: Instant,
+    status_code: u16,
+    rule_id: u16,
+    threat_score_bps: u16,
+    vector_type: u8,
+) {
+    let latency_ns = start.elapsed().as_nanos().min(u32::MAX as u128) as u32;
+    let timestamp_ns = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos() as u64;
+
+    ring.emit(ThreatEvent {
+        timestamp_ns,
+        latency_ns,
+        status_code,
+        rule_id,
+        threat_score_bps,
+        vector_type,
+        _pad: 0,
+        src_ip_hash: 0,
+        region_asn: 0,
+    });
 }
 
 // -----------------------------------------------------------------------------
@@ -231,7 +340,7 @@ async fn evaluate_telemetry(
                 "PARAMETER_DRIFT",
                 &anomaly.description,
             );
-            state.audit_logs.lock().unwrap().push(log);
+            state.push_audit_log(log);
 
             return (StatusCode::OK, Json(json!({ "anomaly_detected": true, "anomaly": anomaly }))).into_response();
         }
@@ -286,7 +395,7 @@ async fn trigger_recovery(
             "RECOVERY_COMPLETED",
             &format!("Forced heartbeat reset completed. Golden parameters re-injected. Nonce: {}", nonce),
         );
-        state.audit_logs.lock().unwrap().push(log);
+        state.push_audit_log(log);
 
         return (StatusCode::OK, Json(json!({
             "status": "restored",
@@ -298,9 +407,18 @@ async fn trigger_recovery(
     (StatusCode::NOT_FOUND, Json(json!({ "error": "Agent node not found" }))).into_response()
 }
 
-async fn get_siem_logs(State(state): State<Arc<AppState>>) -> Json<Value> {
-    let logs = state.audit_logs.lock().unwrap().clone();
-    Json(json!({ "logs": logs, "count": logs.len() }))
+async fn get_siem_logs(
+    headers: HeaderMap,
+    Query(query): Query<WsAuthQuery>,
+    State(state): State<Arc<AppState>>,
+) -> Response {
+    if !is_admin_authorized(&state, &headers, query.token.as_deref()) {
+        return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "Unauthorized" }))).into_response();
+    }
+
+    let logs: Vec<AuditLogEntry> = state.audit_logs.lock().unwrap().iter().cloned().collect();
+    let count = logs.len();
+    (StatusCode::OK, Json(json!({ "logs": logs, "count": count, "capacity": MAX_AUDIT_LOGS }))).into_response()
 }
 
 // -----------------------------------------------------------------------------
@@ -322,10 +440,12 @@ async fn chat_completions(
     if let Some(messages) = payload.get_mut("messages").and_then(|m| m.as_array_mut()) {
         for msg in messages {
             if let Some(content) = msg.get("content").and_then(|c| c.as_str()) {
+                let inspect_start = Instant::now();
                 let inspection = state.engine.inspect(content, policy);
 
                 match inspection.action {
                     SentinelAction::Block(reason) => {
+                        record_telemetry(&state.telemetry_ring, inspect_start, 403, 101, 10_000, 1);
                         warn!("⛔ Inbound violation blocked: '{}'", reason);
 
                         let log = create_audit_log(
@@ -335,7 +455,7 @@ async fn chat_completions(
                             "ADVERSARIAL_INJECTION_BLOCKED",
                             &format!("Prompt injection intercepted: {}", reason),
                         );
-                        state.audit_logs.lock().unwrap().push(log);
+                        state.push_audit_log(log);
 
                         return (
                             StatusCode::FORBIDDEN,
@@ -350,10 +470,13 @@ async fn chat_completions(
                         ).into_response();
                     }
                     SentinelAction::Redact(ref redacted) => {
+                        record_telemetry(&state.telemetry_ring, inspect_start, 200, 102, 6_500, 2);
                         info!("✏️ Inbound redacted terms: {:?}", redacted);
                         msg["content"] = json!(inspection.sanitized_text);
                     }
-                    SentinelAction::Pass => {}
+                    SentinelAction::Pass => {
+                        record_telemetry(&state.telemetry_ring, inspect_start, 200, 0, 0, 0);
+                    }
                 }
             }
         }
@@ -415,8 +538,10 @@ async fn chat_completions(
                                 sliding_window.drain(..trim_idx);
                             }
 
+                            let stream_inspect_start = Instant::now();
                             let inspection = state_clone.engine.inspect(&sliding_window, policy);
                             if let SentinelAction::Block(reason) = inspection.action {
+                                record_telemetry(&state_clone.telemetry_ring, stream_inspect_start, 499, 201, 10_000, 3);
                                 warn!("🚨 Outbound streaming leak intercepted: '{}'. Tripping circuit breaker!", reason);
                                 yield Ok::<_, std::io::Error>(bytes::Bytes::from(format!(
                                     "data: {}\n\ndata: [DONE]\n\n",

@@ -12,6 +12,8 @@ base64 = "0.22.1"
 unicode-normalization = "0.1.23"
 serde = { version = "1.0", features = ["derive"] }
 toml = "0.8"
+bytemuck.workspace = true
+crossbeam-queue.workspace = true
 
 [dev-dependencies]
 criterion = { version = "0.5.1", features = ["html_reports"] }

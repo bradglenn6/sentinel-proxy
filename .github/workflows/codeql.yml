@@ -1,62 +1,128 @@
-name: "CodeQL Advanced"
+name: "ZeroLabz Sentinel // CodeQL, CBOM & Zero-Trust Gates"
 
 on:
   push:
-    branches: [ "main" ]
+    branches: ["main"]
   pull_request:
-    branches: [ "main" ]
+    branches: ["main"]
   schedule:
-    - cron: '43 2 * * 0'
+    - cron: "30 6 * * 1" # Weekly Monday audit scan
 
 permissions:
+  actions: read
   contents: read
+  security-events: write
 
 jobs:
-  analyze:
-    name: Analyze (${{ matrix.language }})
-    runs-on: ${{ (matrix.language == 'swift' && 'macos-latest') || 'ubuntu-latest' }}
-    permissions:
-      security-events: write
-      packages: read
-      actions: read
-      contents: read
-
+  codeql-analyze:
+    name: CodeQL (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         include:
-          - language: actions
-            build-mode: none
-          - language: go
-            build-mode: manual
-          - language: javascript-typescript
-            build-mode: none
-          - language: python
-            build-mode: none
           - language: rust
+            build-mode: none
+          - language: javascript-typescript
             build-mode: none
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable toolchain
+        if: matrix.language == 'rust'
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo registry & target
+        if: matrix.language == 'rust'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+
+      - name: Setup Node.js 24
+        if: matrix.language == 'javascript-typescript'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
 
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@v4
+        uses: github/codeql-action/init@v3
         with:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.build-mode }}
+          queries: +security-extended,security-and-quality
 
-      - name: Build Go SDK manually
-        if: matrix.language == 'go'
+      - name: Verify Rust workspace build
+        if: matrix.language == 'rust'
+        run: cargo build --workspace --locked
+
+      - name: Build React/TypeScript HUD
+        if: matrix.language == 'javascript-typescript'
         run: |
-          cd sdk/go
-          go build ./...
+          if [ -f package.json ]; then
+            npm ci
+            npm run build
+          fi
 
-      - name: Autobuild for compiled languages
-        if: matrix.build-mode == 'autobuild'
-        uses: github/codeql-action/autobuild@v4
-
-      - name: Perform CodeQL Analysis
-        uses: github/codeql-action/analyze@v4
+      - name: Perform CodeQL Analysis & Export SARIF
+        uses: github/codeql-action/analyze@v3
         with:
           category: "/language:${{ matrix.language }}"
+          output: results
+
+      - name: Upload SARIF artifact
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: codeql-sarif-${{ matrix.language }}
+          path: results/
+
+  cbom-and-opa-gates:
+    name: CycloneDX 1.7 CBOM & Conftest OPA Gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Generate CycloneDX 1.7 CBOM (cdxgen)
+        run: |
+          npx --yes @cyclonedx/cdxgen@latest \
+            --spec-version 1.7 \
+            --type cargo \
+            --include-crypto \
+            -o sentinel-cbom.cdx.json
+
+      - name: Upload CycloneDX 1.7 CBOM artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: sentinel-cyclonedx-1.7-cbom
+          path: sentinel-cbom.cdx.json
+
+      - name: Install Conftest
+        run: |
+          CONFTEST_VERSION="0.56.0"
+          curl -sSL "https://github.com/open-policy-agent/conftest/releases/download/v${CONFTEST_VERSION}/conftest_${CONFTEST_VERSION}_Linux_x86_64.tar.gz" \
+            | tar xz -C /usr/local/bin conftest
+
+      - name: Enforce OPA Rego Zero-Trust Policies
+        run: |
+          if [ -d "policy" ]; then
+            conftest test --policy policy sentinel.toml Cargo.toml sentinel-cbom.cdx.json
+          else
+            echo "::notice::No policy/ directory found; skipping Conftest Rego evaluation."
+          fi

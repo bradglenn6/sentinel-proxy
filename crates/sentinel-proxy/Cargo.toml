@@ -9,14 +9,16 @@ license = "MIT"
 [dependencies]
 # Local core engine
 sentinel-core = { path = "../sentinel-core" }
+xero-core = { version = "0.1.0", path = "../xero-core" }
 
 # Async runtime & Web framework
 tokio = { version = "1.38", features = ["full"] }
-axum = { version = "0.7", features = ["macros"] }
+axum = { version = "0.7", features = ["macros", "ws"] }
 tower-http = { version = "0.5", features = ["cors", "trace", "fs"] }
 futures-util = "0.3"
 async-stream = "0.3"
 bytes = "1"
+bytemuck.workspace = true
 
 # HTTP client for upstream forwarding (with embedded WebPKI root certificates)
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots", "stream", "json"] }
@@ -28,5 +30,4 @@ serde_json = "1.0"
 # Logging / Diagnostics
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-xero-core = { version = "0.1.0", path = "../xero-core" }
 chrono = "0.4.45"

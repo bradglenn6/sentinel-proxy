@@ -1,3 +1,6 @@
+pub mod telemetry;
+pub use telemetry::{TelemetryRing, ThreatEvent};
+
 use std::path::Path;
 use regex::{Regex, RegexSet};
 use serde::{Deserialize, Serialize};
