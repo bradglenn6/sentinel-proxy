@@ -6,6 +6,13 @@ members = [
     "crates/xero-core",
 ]
 
+[workspace.dependencies]
+bytemuck = { version = "1.18", features = ["derive"] }
+crossbeam-queue = "0.3"
+futures-util = "0.3"
+tokio = { version = "1.40", features = ["rt-multi-thread", "sync", "time", "net", "macros"] }
+tokio-tungstenite = "0.24"
+
 [profile.release]
 opt-level = 3
 lto = "fat"
