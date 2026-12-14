@@ -1,8 +1,11 @@
+mod isolation;
 mod telemetry_ws;
+mod breaker;
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use breaker::{caps, BreakerRuntime};
 
 use axum::{
     body::Body,
@@ -23,7 +26,9 @@ use tower_http::services::{ServeDir, ServeFile};
 use tracing::{error, info, warn};
 
 use sentinel_core::telemetry::{TelemetryRing, ThreatEvent};
+use isolation::IsolationRuntime;
 use sentinel_core::{SentinelAction, SentinelPolicy, StatelessEngine};
+use sentinel_isolation::protocol::ToolRequest;
 use telemetry_ws::{spawn_telemetry_aggregator, ws_telemetry_handler, WsAuthQuery};
 use xero_core::{
     create_audit_log, evaluate_node_telemetry, generate_checkpoint_hash, generate_heartbeat_nonce,
@@ -66,6 +71,8 @@ pub(crate) struct AppState {
     protocol: RecoveryProtocol,
     telemetry_ring: Arc<TelemetryRing>,
     pub(crate) telemetry_tx: broadcast::Sender<Bytes>,
+    isolation: IsolationRuntime,
+    breaker: BreakerRuntime,
 }
 
 impl AppState {
@@ -199,6 +206,9 @@ async fn main() {
     // Initialize lock-free telemetry ring buffer (65,536 slots = ~2 MB) & 50ms WS broadcaster
     let telemetry_ring = TelemetryRing::new(65_536);
     let telemetry_tx = spawn_telemetry_aggregator(Arc::clone(&telemetry_ring), 50, 4_096);
+    let isolation = IsolationRuntime::init(Arc::clone(&telemetry_ring))
+        .await
+        .expect("Failed to initialize isolation runtime");
 
     let state = Arc::new(AppState {
         engine: StatelessEngine::load_or_default(
@@ -213,6 +223,8 @@ async fn main() {
         protocol,
         telemetry_ring,
         telemetry_tx,
+        isolation,
+        breaker: BreakerRuntime::from_env(),
     });
 
     let cors = CorsLayer::new()
@@ -227,6 +239,7 @@ async fn main() {
         .route("/healthz", get(healthz_check))
         .route("/v1/healthz", get(healthz_check))
         .route("/v1/chat/completions", post(chat_completions))
+        .route("/v1/sandbox/exec", post(execute_sandbox_tool))
         // Milestone 4: Xero Control Plane APIs
         .route("/api/mesh", get(get_mesh_topology))
         .route("/api/telemetry/evaluate", post(evaluate_telemetry))
@@ -430,6 +443,36 @@ async fn chat_completions(
     headers: HeaderMap,
     Json(mut payload): Json<Value>,
 ) -> Response {
+    let payload_bytes = serde_json::to_vec(&payload).unwrap_or_default();
+    let max_tokens = payload.get("max_tokens").and_then(|v| v.as_u64()).unwrap_or(256);
+    let tool_calls = payload.get("tools").and_then(|v| v.as_array()).map(|a| a.len() as u64).unwrap_or(0);
+    let session_id = headers
+        .get("x-zerolabz-session-id")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.parse::<u64>().ok())
+        .unwrap_or(1);
+
+    let breaker_decision = state.breaker.gate(
+        session_id,
+        caps::INFERENCE_TEXT,
+        max_tokens,
+        tool_calls,
+        500_000,
+        &payload_bytes,
+    );
+    if !breaker_decision.allowed {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({
+                "error": "BREAKER_DISCONNECTED",
+                "state": breaker_decision.state,
+                "trip_reason": breaker_decision.trip_reason,
+                "active_epoch": breaker_decision.active_epoch,
+            })),
+        )
+            .into_response();
+    }
+
     let policy = match headers.get("x-sentinel-policy").and_then(|v| v.to_str().ok()) {
         Some(p) if p.eq_ignore_ascii_case("redact") => SentinelPolicy::Redact,
         Some(p) if p.eq_ignore_ascii_case("audit") => SentinelPolicy::Audit,
@@ -579,4 +622,65 @@ async fn chat_completions(
 
     let body_bytes = upstream_res.bytes().await.unwrap_or_default();
     (status, body_bytes).into_response()
+}
+async fn execute_sandbox_tool(
+    headers: HeaderMap,
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<ToolRequest>,
+) -> Response {
+    if !is_admin_authorized(&state, &headers, None) {
+        return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "Unauthorized" }))).into_response();
+    }
+
+    let req_id = req.request_id.clone();
+    let breaker_decision = state.breaker.gate(
+        1,
+        caps::EXEC_SHELL,
+        0,
+        1,
+        500_000,
+        req_id.as_bytes(),
+    );
+    if !breaker_decision.allowed {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({
+                "error": "BREAKER_DISCONNECTED",
+                "state": breaker_decision.state,
+                "trip_reason": breaker_decision.trip_reason,
+                "active_epoch": breaker_decision.active_epoch,
+            })),
+        )
+            .into_response();
+    }
+
+    match state.isolation.execute_tool(req).await {
+        Ok(resp) => {
+            let log = create_audit_log(
+                "firecracker-sandbox",
+                "us-west2-prod",
+                "INFO",
+                "MICROVM_EXECUTION_COMPLETED",
+                &format!(
+                    "Executed tool request {} (exit_code={}, duration_ms={})",
+                    req_id, resp.exit_code, resp.duration_ms
+                ),
+            );
+            state.push_audit_log(log);
+            (StatusCode::OK, Json(resp)).into_response()
+        }
+        Err(err) => {
+            error!("MicroVM execution failed for {}: {:#}", req_id, err);
+            (
+                StatusCode::BAD_GATEWAY,
+                Json(json!({
+                    "error": {
+                        "message": format!("Sandbox execution failed: {}", err),
+                        "type": "sandbox_execution_error"
+                    }
+                })),
+            )
+                .into_response()
+        }
+    }
 }
