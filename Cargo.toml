@@ -4,6 +4,7 @@ members = [
     "crates/sentinel-core",
     "crates/sentinel-proxy",
     "crates/xero-core",
+    "crates/sentinel-isolation",
 ]
 
 [workspace.dependencies]

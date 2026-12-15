@@ -10,6 +10,8 @@ license = "MIT"
 # Local core engine
 sentinel-core = { path = "../sentinel-core" }
 xero-core = { version = "0.1.0", path = "../xero-core" }
+sentinel-isolation = { path = "../sentinel-isolation" }
+anyhow = "1.0"
 
 # Async runtime & Web framework
 tokio = { version = "1.38", features = ["full"] }
