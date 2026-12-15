@@ -239,7 +239,6 @@ impl IsolationRuntime {
                 pool: Some(pool),
                 ebpf: Some(ebpf),
             })
-        }
     }
 
     pub async fn execute_tool(&self, req: ToolRequest) -> Result<ToolResponse> {
