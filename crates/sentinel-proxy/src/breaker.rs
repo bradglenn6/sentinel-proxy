@@ -5,7 +5,7 @@
 // Zero extra Cargo dependencies; fails CLOSED whenever ZLB_BREAKER_ENABLED=true.
 
 use serde::Serialize;
-use std::sync::atomic::{AtomicU32, AtomicU64};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::Mutex;
 
 pub const ZLB_BREAKER_ABI_MAGIC: u32 = 0x5A4C_424B; // "ZLBK"
