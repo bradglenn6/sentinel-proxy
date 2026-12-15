@@ -1,4 +1,4 @@
-﻿[package]
+[package]
 name = "sentinel-proxy"
 version = "0.1.0"
 edition = "2021"
@@ -33,3 +33,10 @@ serde_json = "1.0"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 chrono = "0.4.45"
+
+[dev-dependencies]
+criterion = { version = "0.5", features = ["async_tokio"] }
+
+[[bench]]
+name = "sentinel_latency_bench"
+harness = false

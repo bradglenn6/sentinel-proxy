@@ -1,10 +1,9 @@
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
 
-use anyhow::{Context, Result};
-use sentinel_core::telemetry::{TelemetryRing, ThreatEvent};
+use anyhow::Result;
+use sentinel_core::telemetry::TelemetryRing;
 use sentinel_isolation::protocol::{ToolRequest, ToolResponse};
-use tracing::{info, warn};
+use tracing::info;
 
 #[cfg(target_os = "linux")]
 use std::net::Ipv4Addr;
@@ -124,7 +123,7 @@ impl IsolationRuntime {
         }
     }
 
-    pub async fn execute_tool(&self, req: ToolRequest) -> Result<ToolResponse> {
+    pub async fn execute_tool(&self, _req: ToolRequest) -> Result<ToolResponse> {
         #[cfg(target_os = "linux")]
         if let Some(pool) = &self.pool {
             return pool.execute_isolated(req).await;
