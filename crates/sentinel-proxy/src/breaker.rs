@@ -5,7 +5,7 @@
 // Zero extra Cargo dependencies; fails CLOSED whenever ZLB_BREAKER_ENABLED=true.
 
 use serde::Serialize;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64};
 use std::sync::Mutex;
 
 pub const ZLB_BREAKER_ABI_MAGIC: u32 = 0x5A4C_424B; // "ZLBK"
@@ -13,8 +13,10 @@ pub const ZLB_BREAKER_ABI_VERSION: u32 = 1;
 
 pub const ZLB_STATE_CLOSED: u32 = 0;
 pub const ZLB_STATE_TRIPPED_OPEN: u32 = 1;
+#[allow(dead_code)]
 pub const ZLB_STATE_LOCKED_OUT: u32 = 2;
 
+#[allow(dead_code)]
 pub const ZLB_DECISION_DENY_DISCONNECTED: u32 = 0;
 pub const ZLB_DECISION_ALLOW_WITH_PERMIT: u32 = 1;
 
@@ -140,6 +142,7 @@ mod shm_linux {
     use std::ffi::c_void;
     use std::fs::OpenOptions;
     use std::os::unix::io::AsRawFd;
+    use std::sync::atomic::Ordering;
     use std::time::{Duration, Instant};
 
     const PROT_READ: i32 = 1;
