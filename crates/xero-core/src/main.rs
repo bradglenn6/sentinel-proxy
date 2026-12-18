@@ -1,4 +1,4 @@
-﻿use std::time::Instant;
+use std::time::Instant;
 use xero_core::*;
 
 fn main() {
@@ -42,12 +42,19 @@ fn main() {
     // 1. Verify functional evaluation
     println!(">>> Testing Functional Anomaly Detection...");
     let nominal_eval = evaluate_node_telemetry(&nominal_node, &protocol, 1_000_500);
-    assert!(nominal_eval.is_none(), "Nominal node must not trigger anomaly");
+    assert!(
+        nominal_eval.is_none(),
+        "Nominal node must not trigger anomaly"
+    );
     println!("[PASS] Nominal Node: No false positive detected.");
 
-    let drifted_eval = evaluate_node_telemetry(&drifted_node, &protocol, 1_000_500).expect("Must detect drift");
+    let drifted_eval =
+        evaluate_node_telemetry(&drifted_node, &protocol, 1_000_500).expect("Must detect drift");
     assert_eq!(drifted_eval.anomaly_type, AnomalyType::ParameterDrift);
-    println!("[PASS] Drifted Node: Caught {:?} (Severity: {:?})", drifted_eval.anomaly_type, drifted_eval.severity);
+    println!(
+        "[PASS] Drifted Node: Caught {:?} (Severity: {:?})",
+        drifted_eval.anomaly_type, drifted_eval.severity
+    );
 
     // 2. Nonce and SIEM serialization test
     let nonce = generate_heartbeat_nonce();
@@ -70,7 +77,11 @@ fn main() {
 
     let start_total = Instant::now();
     for i in 0..iterations {
-        let node = if i % 2 == 0 { &nominal_node } else { &drifted_node };
+        let node = if i % 2 == 0 {
+            &nominal_node
+        } else {
+            &drifted_node
+        };
         let t0 = Instant::now();
         let _ = evaluate_node_telemetry(node, &protocol, 1_000_500);
         latencies_nanos.push(t0.elapsed().as_nanos());

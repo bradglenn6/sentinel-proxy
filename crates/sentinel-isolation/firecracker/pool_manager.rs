@@ -24,11 +24,11 @@ use crate::protocol::{read_frame, write_frame, ToolRequest, ToolResponse, GUEST_
 #[derive(Debug, Clone)]
 pub struct PoolConfig {
     pub firecracker_bin: PathBuf,
-    pub snapshot_path: PathBuf,   // e.g., /dev/shm/fc-base/vmstate.bin
-    pub mem_file_path: PathBuf,   // e.g., /dev/shm/fc-base/mem.bin
-    pub runtime_dir: PathBuf,     // e.g., /dev/shm/fc-pool
-    pub pool_size: usize,         // e.g., 16 warm microVMs
-    pub cid_start: u32,           // e.g., 100 (CIDs 0..=2 are reserved by host/hypervisor)
+    pub snapshot_path: PathBuf, // e.g., /dev/shm/fc-base/vmstate.bin
+    pub mem_file_path: PathBuf, // e.g., /dev/shm/fc-base/mem.bin
+    pub runtime_dir: PathBuf,   // e.g., /dev/shm/fc-pool
+    pub pool_size: usize,       // e.g., 16 warm microVMs
+    pub cid_start: u32,         // e.g., 100 (CIDs 0..=2 are reserved by host/hypervisor)
 }
 
 pub struct MicroVmInstance {
@@ -247,7 +247,13 @@ impl FirecrackerPool {
         if !status.is_success() {
             let err_bytes = res.into_body().collect().await?.to_bytes();
             let err_txt = String::from_utf8_lossy(&err_bytes);
-            bail!("Firecracker API {} {} failed ({}): {}", uri, status, status.as_u16(), err_txt);
+            bail!(
+                "Firecracker API {} {} failed ({}): {}",
+                uri,
+                status,
+                status.as_u16(),
+                err_txt
+            );
         }
         Ok(())
     }

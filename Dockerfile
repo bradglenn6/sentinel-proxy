@@ -14,11 +14,11 @@ RUN cargo chef prepare --recipe-path recipe.json
 FROM chef AS builder
 COPY --from=planner /app/recipe.json recipe.json
 # Build third-party dependencies first to cache in Docker layer
-RUN cargo chef cook --release --recipe-path recipe.json
+RUN cargo chef cook --release --locked --recipe-path recipe.json
 
 # Copy real source code and compile the production binary
 COPY . .
-RUN cargo build --release --bin sentinel-proxy
+RUN cargo build --release --locked --bin sentinel-proxy
 
 # ==============================================================================
 # Stage 3: Minimal, Hardened Runtime Image

@@ -1,0 +1,15 @@
+name: ZeroLabz Sentinel GitHub Payload Gate
+description: Sends the current GitHub event payload to a repository-scoped Sentinel verifier.
+inputs:
+  proxy-url:
+    description: HTTPS base URL for the ZeroLabz GitHub webhook proxy.
+    required: true
+  token:
+    description: Repository-specific bearer token configured at the verifier.
+    required: true
+outputs:
+  status:
+    description: Verification result (passed or blocked).
+runs:
+  using: node20
+  main: action.js

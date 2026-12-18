@@ -1,0 +1,24 @@
+﻿{
+    "service":  "sentinel-proxy",
+    "version":  "0.3.0",
+    "endpoint":  "https://sentinel.zrolabz.com/v1/chat/completions",
+    "timestampUtc":  "2026-12-11T11:39:37.0310180Z",
+    "loadTest":  {
+                     "p99_ms":  285.37,
+                     "throughputRps":  296.8,
+                     "concurrency":  50,
+                     "p50_ms":  65.05,
+                     "totalRequests":  500,
+                     "max_ms":  1067.21,
+                     "statusCodes":  {
+                                         "403":  500
+                                     },
+                     "durationSec":  1.68,
+                     "p95_ms":  273.31
+                 },
+    "siemRingBuffer":  {
+                           "capacity":  1024,
+                           "wrapVerified":  true,
+                           "count":  1024
+                       }
+}

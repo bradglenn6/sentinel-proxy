@@ -1,0 +1,26 @@
+[Unit]
+Description=ZeroLabz Sentinel GitHub Runner eBPF observer
+After=network.target
+
+[Service]
+Type=simple
+User=root
+Group=root
+ExecStart=/opt/zerolabz/runner-agent/runner-agent /opt/zerolabz/runner-agent/runner.bpf.o /etc/zerolabz/runner-agent/tracked-cgroups
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ReadOnlyPaths=/sys/fs/cgroup
+CapabilityBoundingSet=CAP_BPF CAP_PERFMON
+AmbientCapabilities=CAP_BPF CAP_PERFMON
+RestrictAddressFamilies=AF_UNIX
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target

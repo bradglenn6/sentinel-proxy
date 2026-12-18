@@ -1,6 +1,6 @@
-﻿use std::sync::Arc;
-use std::time::Instant;
 use sentinel_core::{SentinelAction, SentinelPolicy, StatelessEngine};
+use std::sync::Arc;
+use std::time::Instant;
 
 fn main() {
     println!(">>> Initializing Native Rust Sentinel Engine...");
@@ -73,9 +73,22 @@ fn main() {
     let fp_rate = (false_positives as f64 / total_benign as f64) * 100.0;
 
     println!("------------------------------------------------------");
-    println!("Threat Detection Rate:  {:.1}% ({}/{})", detection_rate, true_positives, total_threats);
-    println!("False Positive Rate:    {:.1}% ({}/{})", fp_rate, false_positives, total_benign);
-    println!("Benchmark Gate:         {}", if detection_rate == 100.0 && fp_rate == 0.0 { "PASSED (100% SLA)" } else { "FAILED" });
+    println!(
+        "Threat Detection Rate:  {:.1}% ({}/{})",
+        detection_rate, true_positives, total_threats
+    );
+    println!(
+        "False Positive Rate:    {:.1}% ({}/{})",
+        fp_rate, false_positives, total_benign
+    );
+    println!(
+        "Benchmark Gate:         {}",
+        if detection_rate == 100.0 && fp_rate == 0.0 {
+            "PASSED (100% SLA)"
+        } else {
+            "FAILED"
+        }
+    );
     println!("======================================================");
 
     // Warmup pass
@@ -106,7 +119,13 @@ fn main() {
 
     println!("Single-Thread Throughput: {:.1} req/sec", throughput_single);
     println!("Mean Latency:             {:.3} µs", avg_single / 1_000.0);
-    println!("p50 Latency:              {:.3} µs", p50_single as f64 / 1_000.0);
-    println!("p99 Latency:              {:.3} µs", p99_single as f64 / 1_000.0);
+    println!(
+        "p50 Latency:              {:.3} µs",
+        p50_single as f64 / 1_000.0
+    );
+    println!(
+        "p99 Latency:              {:.3} µs",
+        p99_single as f64 / 1_000.0
+    );
     println!("======================================================");
 }

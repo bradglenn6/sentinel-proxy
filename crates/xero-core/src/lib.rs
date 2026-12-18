@@ -1,4 +1,4 @@
-﻿pub mod types;
+pub mod types;
 
 use chrono::Utc;
 use rand::Rng;
@@ -55,7 +55,9 @@ pub fn evaluate_node_telemetry(
     }
 
     // 2. Runaway Recursion / Token Exhaustion
-    if telemetry.token_velocity as f64 > (task_spec.max_tokens_per_turn as f64 * 0.8) && telemetry.cpu_usage > 75.0 {
+    if telemetry.token_velocity as f64 > (task_spec.max_tokens_per_turn as f64 * 0.8)
+        && telemetry.cpu_usage > 75.0
+    {
         return Some(AnomalyEvent {
             id: format!("anom-{}-{}", current_time_ms, rand::thread_rng().gen_range(100..999)),
             anomaly_type: AnomalyType::RunawayRecursion,
@@ -198,7 +200,11 @@ pub fn create_audit_log(
     let ecs = format_to_ecs(agent_id, category, message, level, cluster);
 
     AuditLogEntry {
-        id: format!("log-{}-{}", epoch_ms, rand::thread_rng().gen_range(1000..9999)),
+        id: format!(
+            "log-{}-{}",
+            epoch_ms,
+            rand::thread_rng().gen_range(1000..9999)
+        ),
         timestamp: now.format("%H:%M:%S").to_string(),
         epoch_ms,
         level: level.to_string(),

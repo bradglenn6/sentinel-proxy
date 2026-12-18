@@ -60,12 +60,17 @@ impl SentinelEbpfPlane {
         lsm_prog.load("socket_connect", &btf)?;
         lsm_prog.attach()?;
 
-        let mut pid_map: HashMap<_, u32, u8> =
-            HashMap::try_from(lsm_bpf.map_mut("sentinel_pids").context("missing sentinel_pids")?)?;
+        let mut pid_map: HashMap<_, u32, u8> = HashMap::try_from(
+            lsm_bpf
+                .map_mut("sentinel_pids")
+                .context("missing sentinel_pids")?,
+        )?;
         pid_map.insert(std::process::id(), 1, 0)?;
 
         let mut allowlist: LpmTrie<_, u32, u8> = LpmTrie::try_from(
-            lsm_bpf.map_mut("egress_allowlist").context("missing egress_allowlist")?,
+            lsm_bpf
+                .map_mut("egress_allowlist")
+                .context("missing egress_allowlist")?,
         )?;
         for &(ip, prefix_len) in allowed_cidrs {
             let key = LpmKey::new(prefix_len, u32::from(ip).to_be());
@@ -85,7 +90,7 @@ impl SentinelEbpfPlane {
             .try_into()?;
         sk_msg_prog.load()?;
         sk_msg_prog.attach(sockhash.fd())?;
-        
+
         Self::spawn_ringbuf_poller(&mut lsm_bpf, "lsm_ringbuf", siem_tx.clone())?;
         Self::spawn_ringbuf_poller(&mut sockmap_bpf, "siem_ringbuf", siem_tx)?;
 
@@ -95,7 +100,11 @@ impl SentinelEbpfPlane {
             "attached Sentinel eBPF sockmap + BPF LSM data plane"
         );
 
-        Ok(Self { sockmap_bpf, sockhash, lsm_bpf })
+        Ok(Self {
+            sockmap_bpf,
+            sockhash,
+            lsm_bpf,
+        })
     }
 
     pub fn register_spliced_socket<F: AsRawFd>(
@@ -104,7 +113,14 @@ impl SentinelEbpfPlane {
         direction: u32,
         socket: &F,
     ) -> Result<()> {
-        { let key = SockKey { conn_id, direction, pad: 0 }; self.sockhash.insert(key, socket.as_raw_fd(), 0)?; }
+        {
+            let key = SockKey {
+                conn_id,
+                direction,
+                pad: 0,
+            };
+            self.sockhash.insert(key, socket.as_raw_fd(), 0)?;
+        }
         Ok(())
     }
 

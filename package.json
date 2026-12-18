@@ -9,9 +9,12 @@
     "prestart": "npm run build",
     "start": "node dist/server.js",
     "dev": "ts-node src/server.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "start:github": "node dist/github-webhook-proxy.js",
+    "test:github": "npm run build && node --test integrations/github/tests/proxy.test.cjs"
   },
   "dependencies": {
+    "@zerolabz/lattice-core": "^1.0.3",
     "fastify": "^5.12.5",
     "undici": "^6.19.8",
     "uuid": "^11.1.1"
@@ -21,5 +24,10 @@
     "autocannon": "^2.0.1",
     "ts-node": "^10.9.2",
     "typescript": "^5.5.2"
+  },
+  "lavamoat": {
+    "allowScripts": {
+      "@zerolabz/lattice-core": "true"
+    }
   }
 }

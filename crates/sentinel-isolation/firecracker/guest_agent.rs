@@ -51,9 +51,10 @@ mod linux_guest {
     async fn execute_sandboxed(req: ToolRequest) -> ToolResponse {
         let start = Instant::now();
         let (program, mut full_args) = match req.runtime {
-            ToolRuntime::Python3 => {
-                ("/usr/bin/python3", vec!["-I".to_string(), "-B".to_string(), req.entrypoint])
-            }
+            ToolRuntime::Python3 => (
+                "/usr/bin/python3",
+                vec!["-I".to_string(), "-B".to_string(), req.entrypoint],
+            ),
             ToolRuntime::Sh => ("/bin/sh", vec!["-c".to_string(), req.entrypoint]),
             ToolRuntime::Binary => (req.entrypoint.as_str(), Vec::new()),
         };
@@ -66,7 +67,11 @@ mod linux_guest {
             .env("PATH", "/usr/local/bin:/usr/bin:/bin")
             .env("HOME", "/work")
             .env("TMPDIR", "/work")
-            .stdin(if req.stdin.is_some() { Stdio::piped() } else { Stdio::null() })
+            .stdin(if req.stdin.is_some() {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);

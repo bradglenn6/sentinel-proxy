@@ -1,11 +1,11 @@
+mod breaker;
 mod isolation;
 mod telemetry_ws;
-mod breaker;
 
+use breaker::{caps, BreakerRuntime};
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
-use breaker::{caps, BreakerRuntime};
 
 use axum::{
     body::Body,
@@ -25,15 +25,15 @@ use tower_http::cors::{Any, CorsLayer};
 use tower_http::services::{ServeDir, ServeFile};
 use tracing::{error, info, warn};
 
-use sentinel_core::telemetry::{TelemetryRing, ThreatEvent};
 use isolation::IsolationRuntime;
+use sentinel_core::telemetry::{TelemetryRing, ThreatEvent};
 use sentinel_core::{SentinelAction, SentinelPolicy, StatelessEngine};
 use sentinel_isolation::protocol::ToolRequest;
 use telemetry_ws::{spawn_telemetry_aggregator, ws_telemetry_handler, WsAuthQuery};
 use xero_core::{
     create_audit_log, evaluate_node_telemetry, generate_checkpoint_hash, generate_heartbeat_nonce,
-    AgentNode, AuditLogEntry, NodeStatus, NodeTelemetry, RecoveryProtocol,
-    RecoverySession, RecoveryStage, TaskSpec,
+    AgentNode, AuditLogEntry, NodeStatus, NodeTelemetry, RecoveryProtocol, RecoverySession,
+    RecoveryStage, TaskSpec,
 };
 
 const MAX_AUDIT_LOGS: usize = 1_024;
@@ -106,7 +106,10 @@ pub(crate) fn is_admin_authorized(
         return true; // Open when SENTINEL_ADMIN_TOKEN is unset (local dev)
     };
 
-    if let Some(auth_val) = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()) {
+    if let Some(auth_val) = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+    {
         if let Some(bearer) = auth_val.strip_prefix("Bearer ") {
             if constant_time_eq(bearer.trim().as_bytes(), expected.as_bytes()) {
                 return true;
@@ -146,7 +149,9 @@ async fn main() {
     if admin_token.is_some() {
         info!("🔐 SENTINEL_ADMIN_TOKEN enabled for /api/siem/ws and /api/siem/logs");
     } else {
-        warn!("⚠️ SENTINEL_ADMIN_TOKEN not set; SIEM endpoints running in unauthenticated dev mode");
+        warn!(
+            "⚠️ SENTINEL_ADMIN_TOKEN not set; SIEM endpoints running in unauthenticated dev mode"
+        );
     }
 
     // Baseline initial mesh nodes
@@ -214,7 +219,9 @@ async fn main() {
         engine: StatelessEngine::load_or_default(
             std::env::var("SENTINEL_CONFIG").unwrap_or_else(|_| "sentinel.toml".to_string()),
         ),
-        client: Client::builder().build().expect("Failed to build HTTP client"),
+        client: Client::builder()
+            .build()
+            .expect("Failed to build HTTP client"),
         upstream_url,
         default_policy,
         admin_token,
@@ -249,10 +256,12 @@ async fn main() {
 
     let app = if has_ui {
         info!("🌐 Serving interactive React Control Plane from ui_dist");
-        let serve_dir = ServeDir::new("ui_dist").not_found_service(ServeFile::new("ui_dist/index.html"));
+        let serve_dir =
+            ServeDir::new("ui_dist").not_found_service(ServeFile::new("ui_dist/index.html"));
         app.fallback_service(serve_dir)
     } else {
-        app.route("/", get(dashboard)).route("/dashboard", get(dashboard))
+        app.route("/", get(dashboard))
+            .route("/dashboard", get(dashboard))
     };
 
     let app = app.layer(cors).with_state(state);
@@ -261,7 +270,10 @@ async fn main() {
     let addr = format!("0.0.0.0:{}", port);
     let listener = tokio::net::TcpListener::bind(&addr).await.unwrap();
 
-    info!("🛡️  Sentinel & Xero Control Plane running on http://{}", addr);
+    info!(
+        "🛡️  Sentinel & Xero Control Plane running on http://{}",
+        addr
+    );
     axum::serve(listener, app).await.unwrap();
 }
 
@@ -355,13 +367,25 @@ async fn evaluate_telemetry(
             );
             state.push_audit_log(log);
 
-            return (StatusCode::OK, Json(json!({ "anomaly_detected": true, "anomaly": anomaly }))).into_response();
+            return (
+                StatusCode::OK,
+                Json(json!({ "anomaly_detected": true, "anomaly": anomaly })),
+            )
+                .into_response();
         }
 
-        return (StatusCode::OK, Json(json!({ "anomaly_detected": false, "status": "nominal" }))).into_response();
+        return (
+            StatusCode::OK,
+            Json(json!({ "anomaly_detected": false, "status": "nominal" })),
+        )
+            .into_response();
     }
 
-    (StatusCode::NOT_FOUND, Json(json!({ "error": "Agent node not found" }))).into_response()
+    (
+        StatusCode::NOT_FOUND,
+        Json(json!({ "error": "Agent node not found" })),
+    )
+        .into_response()
 }
 
 #[derive(Deserialize)]
@@ -406,18 +430,29 @@ async fn trigger_recovery(
             &node.cluster,
             "INFO",
             "RECOVERY_COMPLETED",
-            &format!("Forced heartbeat reset completed. Golden parameters re-injected. Nonce: {}", nonce),
+            &format!(
+                "Forced heartbeat reset completed. Golden parameters re-injected. Nonce: {}",
+                nonce
+            ),
         );
         state.push_audit_log(log);
 
-        return (StatusCode::OK, Json(json!({
-            "status": "restored",
-            "recovery_session": session,
-            "node": node
-        }))).into_response();
+        return (
+            StatusCode::OK,
+            Json(json!({
+                "status": "restored",
+                "recovery_session": session,
+                "node": node
+            })),
+        )
+            .into_response();
     }
 
-    (StatusCode::NOT_FOUND, Json(json!({ "error": "Agent node not found" }))).into_response()
+    (
+        StatusCode::NOT_FOUND,
+        Json(json!({ "error": "Agent node not found" })),
+    )
+        .into_response()
 }
 
 async fn get_siem_logs(
@@ -426,12 +461,20 @@ async fn get_siem_logs(
     State(state): State<Arc<AppState>>,
 ) -> Response {
     if !is_admin_authorized(&state, &headers, query.token.as_deref()) {
-        return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "Unauthorized" }))).into_response();
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({ "error": "Unauthorized" })),
+        )
+            .into_response();
     }
 
     let logs: Vec<AuditLogEntry> = state.audit_logs.lock().unwrap().iter().cloned().collect();
     let count = logs.len();
-    (StatusCode::OK, Json(json!({ "logs": logs, "count": count, "capacity": MAX_AUDIT_LOGS }))).into_response()
+    (
+        StatusCode::OK,
+        Json(json!({ "logs": logs, "count": count, "capacity": MAX_AUDIT_LOGS })),
+    )
+        .into_response()
 }
 
 // -----------------------------------------------------------------------------
@@ -444,8 +487,15 @@ async fn chat_completions(
     Json(mut payload): Json<Value>,
 ) -> Response {
     let payload_bytes = serde_json::to_vec(&payload).unwrap_or_default();
-    let max_tokens = payload.get("max_tokens").and_then(|v| v.as_u64()).unwrap_or(256);
-    let tool_calls = payload.get("tools").and_then(|v| v.as_array()).map(|a| a.len() as u64).unwrap_or(0);
+    let max_tokens = payload
+        .get("max_tokens")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(256);
+    let tool_calls = payload
+        .get("tools")
+        .and_then(|v| v.as_array())
+        .map(|a| a.len() as u64)
+        .unwrap_or(0);
     let session_id = headers
         .get("x-zerolabz-session-id")
         .and_then(|v| v.to_str().ok())
@@ -473,7 +523,10 @@ async fn chat_completions(
             .into_response();
     }
 
-    let policy = match headers.get("x-sentinel-policy").and_then(|v| v.to_str().ok()) {
+    let policy = match headers
+        .get("x-sentinel-policy")
+        .and_then(|v| v.to_str().ok())
+    {
         Some(p) if p.eq_ignore_ascii_case("redact") => SentinelPolicy::Redact,
         Some(p) if p.eq_ignore_ascii_case("audit") => SentinelPolicy::Audit,
         Some(p) if p.eq_ignore_ascii_case("strict") => SentinelPolicy::Strict,
@@ -510,7 +563,8 @@ async fn chat_completions(
                                     "violations": inspection.violations
                                 }
                             })),
-                        ).into_response();
+                        )
+                            .into_response();
                     }
                     SentinelAction::Redact(ref redacted) => {
                         record_telemetry(&state.telemetry_ring, inspect_start, 200, 102, 6_500, 2);
@@ -525,16 +579,24 @@ async fn chat_completions(
         }
     }
 
-    let is_streaming = payload.get("stream").and_then(|s| s.as_bool()).unwrap_or(false);
+    let is_streaming = payload
+        .get("stream")
+        .and_then(|s| s.as_bool())
+        .unwrap_or(false);
 
-    let clean_upstream = state.upstream_url.trim_matches(|c| c == '"' || c == '\'' || c == ' ' || c == '/');
+    let clean_upstream = state
+        .upstream_url
+        .trim_matches(|c| c == '"' || c == '\'' || c == ' ' || c == '/');
     let upstream_target = format!("{}/v1/chat/completions", clean_upstream);
     let mut req_builder = state.client.post(&upstream_target);
 
     if let Some(auth) = headers.get("authorization").and_then(|v| v.to_str().ok()) {
         req_builder = req_builder.header("authorization", auth);
     }
-    if let Some(org) = headers.get("openai-organization").and_then(|v| v.to_str().ok()) {
+    if let Some(org) = headers
+        .get("openai-organization")
+        .and_then(|v| v.to_str().ok())
+    {
         req_builder = req_builder.header("openai-organization", org);
     }
     if let Some(proj) = headers.get("openai-project").and_then(|v| v.to_str().ok()) {
@@ -547,7 +609,11 @@ async fn chat_completions(
     let upstream_res = match req_builder.json(&payload).send().await {
         Ok(res) => res,
         Err(err) => {
-            error!("Upstream connection failed: {:?} | source: {:?}", err, std::error::Error::source(&err));
+            error!(
+                "Upstream connection failed: {:?} | source: {:?}",
+                err,
+                std::error::Error::source(&err)
+            );
             return (
                 StatusCode::BAD_GATEWAY,
                 Json(json!({
@@ -556,7 +622,8 @@ async fn chat_completions(
                         "type": "bad_gateway"
                     }
                 })),
-            ).into_response();
+            )
+                .into_response();
         }
     };
 
@@ -617,7 +684,8 @@ async fn chat_completions(
                 (header::CONNECTION, "keep-alive"),
             ],
             Body::from_stream(sse_stream),
-        ).into_response();
+        )
+            .into_response();
     }
 
     let body_bytes = upstream_res.bytes().await.unwrap_or_default();
@@ -629,18 +697,18 @@ async fn execute_sandbox_tool(
     Json(req): Json<ToolRequest>,
 ) -> Response {
     if !is_admin_authorized(&state, &headers, None) {
-        return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "Unauthorized" }))).into_response();
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({ "error": "Unauthorized" })),
+        )
+            .into_response();
     }
 
     let req_id = req.request_id.clone();
-    let breaker_decision = state.breaker.gate(
-        1,
-        caps::EXEC_SHELL,
-        0,
-        1,
-        500_000,
-        req_id.as_bytes(),
-    );
+    let breaker_decision =
+        state
+            .breaker
+            .gate(1, caps::EXEC_SHELL, 0, 1, 500_000, req_id.as_bytes());
     if !breaker_decision.allowed {
         return (
             StatusCode::SERVICE_UNAVAILABLE,

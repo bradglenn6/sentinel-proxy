@@ -1,9 +1,11 @@
 use criterion::{black_box, criterion_group, criterion_main, Criterion};
-use xero_core::{evaluate_node_telemetry, AgentNode, NodeTelemetry, RecoveryProtocol, NodeStatus, TaskSpec};
+use xero_core::{
+    evaluate_node_telemetry, AgentNode, NodeStatus, NodeTelemetry, RecoveryProtocol, TaskSpec,
+};
 
 fn bench_anomaly_evaluation(c: &mut Criterion) {
     let mut group = c.benchmark_group("Xero Core Evaluation");
-    
+
     // 1. Fully populated Recovery Protocol
     let protocol = RecoveryProtocol {
         name: "ZeroTrust_ETL_Protocol".to_string(),
@@ -33,7 +35,7 @@ fn bench_anomaly_evaluation(c: &mut Criterion) {
             authorized_egress_cidrs: vec!["10.0.0.0/8".to_string(), "192.168.1.0/24".to_string()],
             max_memory_mb: 1024,
             heartbeat_interval_ms: 500,
-        }
+        },
     };
 
     let current_time: u64 = 1500; // Simulated current time in milliseconds
@@ -44,12 +46,12 @@ fn bench_anomaly_evaluation(c: &mut Criterion) {
             let result = evaluate_node_telemetry(
                 black_box(&nominal_node),
                 black_box(&protocol),
-                black_box(current_time)
+                black_box(current_time),
             );
             black_box(result);
         })
     });
-    
+
     group.finish();
 }
 

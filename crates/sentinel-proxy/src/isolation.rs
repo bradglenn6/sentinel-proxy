@@ -6,12 +6,6 @@ use sentinel_isolation::protocol::{ToolRequest, ToolResponse};
 use tracing::info;
 
 #[cfg(target_os = "linux")]
-use std::{
-    net::Ipv4Addr,
-    path::PathBuf,
-    time::{SystemTime, UNIX_EPOCH},
-};
-#[cfg(target_os = "linux")]
 use anyhow::Context;
 #[cfg(target_os = "linux")]
 use sentinel_core::telemetry::ThreatEvent;
@@ -19,6 +13,12 @@ use sentinel_core::telemetry::ThreatEvent;
 use sentinel_isolation::{
     bpf_loader::{KernelThreatEvent, SentinelEbpfPlane},
     pool_manager::{FirecrackerPool, PoolConfig},
+};
+#[cfg(target_os = "linux")]
+use std::{
+    net::Ipv4Addr,
+    path::PathBuf,
+    time::{SystemTime, UNIX_EPOCH},
 };
 #[cfg(target_os = "linux")]
 use tracing::warn;
@@ -157,7 +157,10 @@ fn parse_egress_allowlist() -> Vec<(Ipv4Addr, u32)> {
             if prefix <= 32 {
                 Some((ip, prefix))
             } else {
-                warn!(cidr = entry, "ignoring invalid IPv4 CIDR in SENTINEL_EGRESS_CIDRS");
+                warn!(
+                    cidr = entry,
+                    "ignoring invalid IPv4 CIDR in SENTINEL_EGRESS_CIDRS"
+                );
                 None
             }
         })

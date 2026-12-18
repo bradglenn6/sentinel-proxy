@@ -40,11 +40,21 @@ where
 {
     let payload = serde_json::to_vec(msg).context("serialize vsock frame")?;
     if payload.len() > MAX_FRAME_BYTES {
-        bail!("vsock frame size {} exceeds cap {}", payload.len(), MAX_FRAME_BYTES);
+        bail!(
+            "vsock frame size {} exceeds cap {}",
+            payload.len(),
+            MAX_FRAME_BYTES
+        );
     }
     let len = payload.len() as u32;
-    writer.write_all(&len.to_be_bytes()).await.context("write frame length")?;
-    writer.write_all(&payload).await.context("write frame payload")?;
+    writer
+        .write_all(&len.to_be_bytes())
+        .await
+        .context("write frame length")?;
+    writer
+        .write_all(&payload)
+        .await
+        .context("write frame payload")?;
     writer.flush().await.context("flush vsock stream")?;
     Ok(())
 }
@@ -55,12 +65,18 @@ where
     T: for<'de> Deserialize<'de>,
 {
     let mut len_buf = [0u8; 4];
-    reader.read_exact(&mut len_buf).await.context("read frame length")?;
+    reader
+        .read_exact(&mut len_buf)
+        .await
+        .context("read frame length")?;
     let len = u32::from_be_bytes(len_buf) as usize;
     if len == 0 || len > MAX_FRAME_BYTES {
         bail!("invalid vsock frame length: {} bytes", len);
     }
     let mut buf = vec![0u8; len];
-    reader.read_exact(&mut buf).await.context("read frame payload")?;
+    reader
+        .read_exact(&mut buf)
+        .await
+        .context("read frame payload")?;
     serde_json::from_slice(&buf).context("deserialize vsock frame")
 }

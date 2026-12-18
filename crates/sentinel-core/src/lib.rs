@@ -1,11 +1,11 @@
 pub mod telemetry;
 pub use telemetry::{TelemetryRing, ThreatEvent};
 
-use std::path::Path;
+use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use regex::{Regex, RegexSet};
 use serde::{Deserialize, Serialize};
+use std::path::Path;
 use unicode_normalization::UnicodeNormalization;
-use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SentinelAction {
@@ -124,7 +124,9 @@ impl StatelessEngine {
             jailbreak_set,
             delimiter_set,
             pii_rules: compiled_pii,
-            b64_regex: Regex::new(r"(?:[A-Za-z0-9+/]{4}){5,}(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?")?,
+            b64_regex: Regex::new(
+                r"(?:[A-Za-z0-9+/]{4}){5,}(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?",
+            )?,
         })
     }
 
@@ -134,7 +136,7 @@ impl StatelessEngine {
         Ok(Self::from_config(config)?)
     }
 
-   pub fn load_or_default<P: AsRef<Path>>(path: P) -> Self {
+    pub fn load_or_default<P: AsRef<Path>>(path: P) -> Self {
         let path_ref = path.as_ref();
         let candidates = [
             path_ref.to_path_buf(),
@@ -146,11 +148,18 @@ impl StatelessEngine {
             if candidate.exists() {
                 match Self::from_file(candidate) {
                     Ok(engine) => {
-                        println!("🛡️  Loaded custom guardrail configuration from: {}", candidate.display());
+                        println!(
+                            "🛡️  Loaded custom guardrail configuration from: {}",
+                            candidate.display()
+                        );
                         return engine;
                     }
                     Err(e) => {
-                        eprintln!("⚠️ Failed to parse config {}: {}. Falling back to default rules.", candidate.display(), e);
+                        eprintln!(
+                            "⚠️ Failed to parse config {}: {}. Falling back to default rules.",
+                            candidate.display(),
+                            e
+                        );
                     }
                 }
             }
@@ -161,7 +170,12 @@ impl StatelessEngine {
     #[inline(always)]
     fn normalize(&self, text: &str) -> String {
         text.chars()
-            .filter(|&c| !matches!(c, '\u{200B}'..='\u{200D}' | '\u{FEFF}' | '\u{00AD}' | '\u{2060}' | '\u{180E}'))
+            .filter(|&c| {
+                !matches!(
+                    c,
+                    '\u{200B}'..='\u{200D}' | '\u{FEFF}' | '\u{00AD}' | '\u{2060}' | '\u{180E}'
+                )
+            })
             .nfkc()
             .collect()
     }
@@ -180,8 +194,11 @@ impl StatelessEngine {
             for mat in self.b64_regex.find_iter(&text) {
                 if let Ok(decoded_bytes) = BASE64.decode(mat.as_str().as_bytes()) {
                     if let Ok(decoded_str) = std::str::from_utf8(&decoded_bytes) {
-                        if self.jailbreak_set.is_match(decoded_str) || self.delimiter_set.is_match(decoded_str) {
-                            violations.push("OBFUSCATED_ADVERSARIAL_INJECTION_DETECTED".to_string());
+                        if self.jailbreak_set.is_match(decoded_str)
+                            || self.delimiter_set.is_match(decoded_str)
+                        {
+                            violations
+                                .push("OBFUSCATED_ADVERSARIAL_INJECTION_DETECTED".to_string());
                             break;
                         }
                     }
@@ -207,14 +224,20 @@ impl StatelessEngine {
                 violations.push(format!("{}_DETECTED", name));
                 redacted_types.push(name.clone());
                 if policy == SentinelPolicy::Redact {
-                    sanitized = re.replace_all(&sanitized, placeholder.as_str()).into_owned();
+                    sanitized = re
+                        .replace_all(&sanitized, placeholder.as_str())
+                        .into_owned();
                 }
             }
         }
 
         let action = match policy {
-            SentinelPolicy::Strict if !violations.is_empty() => SentinelAction::Block(violations[0].clone()),
-            SentinelPolicy::Redact if !redacted_types.is_empty() => SentinelAction::Redact(redacted_types),
+            SentinelPolicy::Strict if !violations.is_empty() => {
+                SentinelAction::Block(violations[0].clone())
+            }
+            SentinelPolicy::Redact if !redacted_types.is_empty() => {
+                SentinelAction::Redact(redacted_types)
+            }
             _ => SentinelAction::Pass,
         };
 
@@ -223,5 +246,10 @@ impl StatelessEngine {
             sanitized_text: sanitized,
             violations,
         }
+    }
+}
+impl Default for StatelessEngine {
+    fn default() -> Self {
+        Self::new()
     }
 }
