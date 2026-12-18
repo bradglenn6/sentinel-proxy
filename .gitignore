@@ -12,3 +12,6 @@ target/
 **/target/
 
 target-linux/
+
+sentinel-proxy/
+artifacts/firecracker/*.sqfs
