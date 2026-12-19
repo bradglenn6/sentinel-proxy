@@ -688,8 +688,15 @@ async fn chat_completions(
             .into_response();
     }
 
+    let content_type = upstream_res
+        .headers()
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| axum::http::HeaderValue::from_str(s).ok())
+        .unwrap_or_else(|| axum::http::HeaderValue::from_static("application/json"));
+
     let body_bytes = upstream_res.bytes().await.unwrap_or_default();
-    (status, body_bytes).into_response()
+    (status, [(axum::http::header::CONTENT_TYPE, content_type)], body_bytes).into_response()
 }
 async fn execute_sandbox_tool(
     headers: HeaderMap,
