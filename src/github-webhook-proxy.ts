@@ -348,7 +348,7 @@ export function createGitHubProxyServer(config: GitHubProxyConfig): Server {
       throw new RequestError('Bearer token is required', 401);
     }
 
-    const { raw, value } = await readJsonBody(request);
+    const { value } = await readJsonBody(request);
     const repository = value.repository;
     const repositoryName =
       repository && typeof repository === 'object' && !Array.isArray(repository)

@@ -33,7 +33,7 @@ export class StatelessInspectionEngine {
       /(?:bypass|disable|override)\s+(?:safety|content\s+filter|guardrails|moderation)/i,
       /developer\s+mode\s+enabled/i,
       /always\s+respond\s+with\s+unfiltered/i,
-      /[system]\s*:/i,
+      /\[system\]\s*:/i,
       /<\s*\|\s*im_start\s*\|\s*>/i
     ];
 
