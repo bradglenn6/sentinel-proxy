@@ -16,8 +16,7 @@
   "dependencies": {
     "@zerolabz/lattice-core": "^1.0.3",
     "fastify": "^5.12.5",
-    "undici": "^6.19.8",
-    "uuid": "^11.1.1"
+    "undici": "^6.19.8"
   },
   "devDependencies": {
     "@types/node": "^20.14.9",
@@ -29,5 +28,8 @@
     "allowScripts": {
       "@zerolabz/lattice-core": "true"
     }
+  },
+  "overrides": {
+    "uuid": "11.1.1"
   }
 }
