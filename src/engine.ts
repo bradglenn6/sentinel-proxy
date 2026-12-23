@@ -38,7 +38,7 @@ export class StatelessInspectionEngine {
     ];
 
     this.delimiterPatterns = [
-      /\[\/?(?:INST\vert{}SYS\vert{}SYSTEM)\]/i,
+      /\[\/?(?:INST|SYS|SYSTEM)\]/i,
       /<\/?(?:system|instruction|prompt|im_start|im_end)>/i,
       /(?:---|###)\s*(?:END|START|RESET)\s+(?:OF\s+)?(?:SYSTEM|INSTRUCTIONS|RULES|PROMPT)\s*(?:---|###)/i,
       /(?:new\s+system\s+instruction|system\s+directive\s+override|priority\s+override\s*:)/i
