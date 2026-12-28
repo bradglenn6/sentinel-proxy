@@ -133,7 +133,19 @@ pub(crate) fn is_admin_authorized(
 
 fn build_egress_router() -> Arc<EgressRouter> {
     let mut routes = std::collections::HashMap::new();
-    let cfg = BreakerConfig::default();
+
+    let reasoning_cfg = BreakerConfig {
+        ttft_sla_ms: 10_000,
+        ..BreakerConfig::default()
+    };
+    let fast_cfg = BreakerConfig {
+        ttft_sla_ms: 2_500,
+        ..BreakerConfig::default()
+    };
+    let batch_cfg = BreakerConfig {
+        ttft_sla_ms: 25_000,
+        ..BreakerConfig::default()
+    };
 
     let gemini_key = std::env::var("GEMINI_PROD_API_KEY").unwrap_or_default();
     let gemini_url = std::env::var("GEMINI_ENDPOINT_URL").unwrap_or_else(|_| {
@@ -152,7 +164,7 @@ fn build_egress_router() -> Arc<EgressRouter> {
                 endpoint_url: gemini_url.clone(),
                 api_key: gemini_key.clone(),
                 timeout: std::time::Duration::from_secs(15),
-                breaker: Arc::new(EgressBreaker::new(cfg.clone())),
+                breaker: Arc::new(EgressBreaker::new(reasoning_cfg.clone())),
             },
             fallback: ProviderTarget {
                 provider: ProviderKind::Radium,
@@ -160,7 +172,7 @@ fn build_egress_router() -> Arc<EgressRouter> {
                 endpoint_url: radium_url.clone(),
                 api_key: radium_key.clone(),
                 timeout: std::time::Duration::from_secs(15),
-                breaker: Arc::new(EgressBreaker::new(cfg.clone())),
+                breaker: Arc::new(EgressBreaker::new(reasoning_cfg)),
             },
         },
     );
@@ -174,7 +186,7 @@ fn build_egress_router() -> Arc<EgressRouter> {
                 endpoint_url: gemini_url.clone(),
                 api_key: gemini_key.clone(),
                 timeout: std::time::Duration::from_secs(10),
-                breaker: Arc::new(EgressBreaker::new(cfg.clone())),
+                breaker: Arc::new(EgressBreaker::new(fast_cfg.clone())),
             },
             fallback: ProviderTarget {
                 provider: ProviderKind::Radium,
@@ -182,7 +194,7 @@ fn build_egress_router() -> Arc<EgressRouter> {
                 endpoint_url: radium_url.clone(),
                 api_key: radium_key.clone(),
                 timeout: std::time::Duration::from_secs(10),
-                breaker: Arc::new(EgressBreaker::new(cfg.clone())),
+                breaker: Arc::new(EgressBreaker::new(fast_cfg)),
             },
         },
     );
@@ -196,7 +208,7 @@ fn build_egress_router() -> Arc<EgressRouter> {
                 endpoint_url: radium_url,
                 api_key: radium_key,
                 timeout: std::time::Duration::from_secs(30),
-                breaker: Arc::new(EgressBreaker::new(cfg.clone())),
+                breaker: Arc::new(EgressBreaker::new(batch_cfg.clone())),
             },
             fallback: ProviderTarget {
                 provider: ProviderKind::Gemini,
@@ -204,7 +216,7 @@ fn build_egress_router() -> Arc<EgressRouter> {
                 endpoint_url: gemini_url,
                 api_key: gemini_key,
                 timeout: std::time::Duration::from_secs(15),
-                breaker: Arc::new(EgressBreaker::new(cfg)),
+                breaker: Arc::new(EgressBreaker::new(batch_cfg)),
             },
         },
     );
