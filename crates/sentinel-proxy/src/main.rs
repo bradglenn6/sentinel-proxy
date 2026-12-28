@@ -1,8 +1,12 @@
+mod egress_router;
 mod breaker;
 mod isolation;
 mod telemetry_ws;
 
 use breaker::{caps, BreakerRuntime};
+use egress_router::{
+    BreakerConfig, EgressBreaker, EgressRouter, ModelAlias, ProviderKind, ProviderTarget, RoutePair,
+};
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
@@ -73,6 +77,7 @@ pub(crate) struct AppState {
     pub(crate) telemetry_tx: broadcast::Sender<Bytes>,
     isolation: IsolationRuntime,
     breaker: BreakerRuntime,
+    egress: Arc<EgressRouter>,
 }
 
 impl AppState {
@@ -124,6 +129,87 @@ pub(crate) fn is_admin_authorized(
     }
 
     false
+}
+
+fn build_egress_router() -> Arc<EgressRouter> {
+    let mut routes = std::collections::HashMap::new();
+    let cfg = BreakerConfig::default();
+
+    let gemini_key = std::env::var("GEMINI_PROD_API_KEY").unwrap_or_default();
+    let gemini_url = std::env::var("GEMINI_ENDPOINT_URL").unwrap_or_else(|_| {
+        "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions".to_string()
+    });
+    let radium_key = std::env::var("RADIUM_API_KEY").unwrap_or_default();
+    let radium_url = std::env::var("RADIUM_ENDPOINT_URL")
+        .unwrap_or_else(|_| "https://api.radium.cloud/v1/chat/completions".to_string());
+
+    routes.insert(
+        ModelAlias::ZlReasoning,
+        RoutePair {
+            primary: ProviderTarget {
+                provider: ProviderKind::Gemini,
+                model: "gemini-2.5-pro".into(),
+                endpoint_url: gemini_url.clone(),
+                api_key: gemini_key.clone(),
+                timeout: std::time::Duration::from_secs(15),
+                breaker: Arc::new(EgressBreaker::new(cfg.clone())),
+            },
+            fallback: ProviderTarget {
+                provider: ProviderKind::Radium,
+                model: "radium-flagship".into(),
+                endpoint_url: radium_url.clone(),
+                api_key: radium_key.clone(),
+                timeout: std::time::Duration::from_secs(15),
+                breaker: Arc::new(EgressBreaker::new(cfg.clone())),
+            },
+        },
+    );
+
+    routes.insert(
+        ModelAlias::ZlFast,
+        RoutePair {
+            primary: ProviderTarget {
+                provider: ProviderKind::Gemini,
+                model: "gemini-2.5-flash".into(),
+                endpoint_url: gemini_url.clone(),
+                api_key: gemini_key.clone(),
+                timeout: std::time::Duration::from_secs(10),
+                breaker: Arc::new(EgressBreaker::new(cfg.clone())),
+            },
+            fallback: ProviderTarget {
+                provider: ProviderKind::Radium,
+                model: "radium-fast".into(),
+                endpoint_url: radium_url.clone(),
+                api_key: radium_key.clone(),
+                timeout: std::time::Duration::from_secs(10),
+                breaker: Arc::new(EgressBreaker::new(cfg.clone())),
+            },
+        },
+    );
+
+    routes.insert(
+        ModelAlias::ZlBatch,
+        RoutePair {
+            primary: ProviderTarget {
+                provider: ProviderKind::Radium,
+                model: "radium-fast".into(),
+                endpoint_url: radium_url,
+                api_key: radium_key,
+                timeout: std::time::Duration::from_secs(30),
+                breaker: Arc::new(EgressBreaker::new(cfg.clone())),
+            },
+            fallback: ProviderTarget {
+                provider: ProviderKind::Gemini,
+                model: "gemini-2.5-flash".into(),
+                endpoint_url: gemini_url,
+                api_key: gemini_key,
+                timeout: std::time::Duration::from_secs(15),
+                breaker: Arc::new(EgressBreaker::new(cfg)),
+            },
+        },
+    );
+
+    Arc::new(EgressRouter::new(routes).expect("Failed to build EgressRouter"))
 }
 
 #[tokio::main]
@@ -232,6 +318,7 @@ async fn main() {
         telemetry_tx,
         isolation,
         breaker: BreakerRuntime::from_env(),
+        egress: build_egress_router(),
     });
 
     let cors = CorsLayer::new()
@@ -285,11 +372,12 @@ async fn health_check() -> &'static str {
     "OK"
 }
 
-async fn healthz_check() -> Json<Value> {
+async fn healthz_check(State(state): State<Arc<AppState>>) -> Json<Value> {
     Json(json!({
         "status": "ok",
         "engine": "sentinel-xero-dual-mesh",
-        "version": "0.3.0"
+        "version": "0.3.0",
+        "egress_breakers": state.egress.health_snapshot(),
     }))
 }
 
@@ -583,6 +671,71 @@ async fn chat_completions(
         .get("stream")
         .and_then(|s| s.as_bool())
         .unwrap_or(false);
+    let requested_alias = payload
+        .get("model")
+        .and_then(|m| m.as_str())
+        .and_then(|m| match m {
+            "zl-reasoning" => Some(ModelAlias::ZlReasoning),
+            "zl-fast" => Some(ModelAlias::ZlFast),
+            "zl-batch" => Some(ModelAlias::ZlBatch),
+            _ => None,
+        });
+
+    if let (Some(alias), false) = (requested_alias, is_streaming) {
+        let redacted_bytes = serde_json::to_vec(&payload).unwrap_or_default();
+        return match state.egress.dispatch(alias, &redacted_bytes).await {
+            Ok(res) => {
+                if res.fallback_triggered {
+                    warn!(
+                        "⚡ Egress failover triggered for {:?} -> {} (ttft={}ms)",
+                        alias,
+                        res.provider.as_str(),
+                        res.ttft_ms
+                    );
+                    let log = create_audit_log(
+                        "sentinel-egress",
+                        "us-west2-prod",
+                        "WARN",
+                        "EGRESS_PROVIDER_FAILOVER",
+                        &format!(
+                            "Alias {:?} failed over to {} (breaker={}, ttft={}ms)",
+                            alias,
+                            res.provider.as_str(),
+                            res.breaker_state.as_str(),
+                            res.ttft_ms
+                        ),
+                    );
+                    state.push_audit_log(log);
+                }
+
+                Response::builder()
+                    .status(res.status)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .header("x-sentinel-provider", res.provider.as_str())
+                    .header(
+                        "x-sentinel-fallback-triggered",
+                        res.fallback_triggered.to_string(),
+                    )
+                    .header("x-sentinel-breaker-state", res.breaker_state.as_str())
+                    .header("x-sentinel-ttft-ms", res.ttft_ms.to_string())
+                    .body(Body::from(res.body))
+                    .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+            }
+            Err(err) => {
+                error!("Egress router exhausted all providers for {:?}: {:?}", alias, err);
+                (
+                    StatusCode::BAD_GATEWAY,
+                    Json(json!({
+                        "error": {
+                            "message": format!("Sentinel Proxy: all egress providers exhausted ({:?})", err),
+                            "type": "egress_exhausted"
+                        }
+                    })),
+                )
+                    .into_response()
+            }
+        };
+    }
 
     let clean_upstream = state
         .upstream_url
