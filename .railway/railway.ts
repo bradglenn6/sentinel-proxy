@@ -5,10 +5,13 @@ import {
   service,
 } from "railway/iac";
 
+export const partial = "sentinel-proxy";
+
 export default defineRailway(() => {
   const sentinel = service("sentinel-proxy", {
     source: github("bradglenn6/sentinel-proxy", { branch: "main" }),
     build: {
+      buildEnvironment: "V3",
       builder: "DOCKERFILE",
       dockerfilePath: "Dockerfile",
     },
@@ -18,6 +21,7 @@ export default defineRailway(() => {
   });
 
   return project("sentinel-proxy", {
+    variables: { managed: false },
     resources: [sentinel],
   });
 });
