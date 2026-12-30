@@ -1,18 +1,23 @@
-import { defineRailway, project, service } from "railway/iac";
-// This repository manages only its own resources in the environment. Other
-// repositories export their own partial name.
-// See https://docs.railway.com/infrastructure-as-code#multi-repo-projects
-export const partial = "sentinel-proxy";
+import {
+  defineRailway,
+  github,
+  project,
+  service,
+} from "railway/iac";
+
 export default defineRailway(() => {
-  const sentinelProxy = service("sentinel-proxy", {
-    build: { buildEnvironment: "V3", builder: "DOCKERFILE", dockerfilePath: "Dockerfile" },
-    healthcheck: "/health",
+  const sentinel = service("sentinel-proxy", {
+    source: github("bradglenn6/sentinel-proxy", { branch: "main" }),
+    build: {
+      builder: "DOCKERFILE",
+      dockerfilePath: "Dockerfile",
+    },
+    replicas: 1,
+    healthcheck: "/healthz",
     healthcheckTimeout: 60,
-    replicas: { "iad": 1 },
   });
 
   return project("sentinel-proxy", {
-    variables: { managed: false },
-    resources: [sentinelProxy],
+    resources: [sentinel],
   });
 });
